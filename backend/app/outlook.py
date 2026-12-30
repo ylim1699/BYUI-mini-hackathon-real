@@ -14,9 +14,9 @@ from . import db
 from .config import get_settings
 from .crypto import decrypt, encrypt
 from .errors import AppError
-from .events import Ev, build
+from .events import Ev, build, picked
 from .google_cal import CAL_NAME, tally
-from .schemas import SyncIn, SyncResult
+from .schemas import RemoveIn, SyncIn, SyncResult
 
 NAME = "outlook"
 LABEL = "Outlook"
@@ -127,8 +127,9 @@ async def _ensure_calendar(client: httpx.AsyncClient, user_id: str, cal_id: str 
     return new_id
 
 
-async def _existing(client: httpx.AsyncClient, cal_id: str) -> dict[str, str]:
-    """Our key -> event id for repeating events and events that haven't ended (past ones are left alone)."""
+async def _existing(client: httpx.AsyncClient, cal_id: str, upcoming: bool = True) -> dict[str, str]:
+    """Our key -> event id for repeating events and events that haven't ended (past ones are left alone).
+    With upcoming=False, every event this app added."""
     found: dict[str, str] = {}
     now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
     url: str | None = f"{API}/me/calendars/{cal_id}/events"
@@ -148,7 +149,7 @@ async def _existing(client: httpx.AsyncClient, cal_id: str) -> dict[str, str]:
             props = ev.get("singleValueExtendedProperties") or []
             key = props[0].get("value") if props else None
             ended = (ev.get("end") or {}).get("dateTime", "9999") < now
-            if key and (ev.get("type") == "seriesMaster" or not ended):
+            if key and (not upcoming or ev.get("type") == "seriesMaster" or not ended):
                 found[key] = ev["id"]
         url = data.get("@odata.nextLink")
     return found
@@ -191,6 +192,29 @@ async def sync(user_id: str, body: SyncIn) -> SyncResult:
             *[put(e) for e in events],
             *[drop(eid) for k, eid in existing.items() if k not in wanted],
         )
+    return tally(list(results))
+
+
+async def remove(user_id: str, body: RemoveIn) -> SyncResult:
+    """Deletes only the events the student picked. The calendar itself stays."""
+    conn = await db.get_connection(user_id)
+    refresh = decrypt(conn.get(REFRESH_FIELD))
+    cal_id = conn.get(CAL_FIELD)
+    if not refresh:
+        raise AppError(400, "Connect Outlook first.", "outlook_reconnect")
+    if not cal_id:
+        return tally([])
+    token = await access_token(user_id, refresh)
+    sem = asyncio.Semaphore(4)
+    async with httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {token}"}) as client:
+        existing = await _existing(client, cal_id, upcoming=not body.past)
+
+        async def drop(event_id: str) -> str:
+            async with sem:
+                r = await client.delete(f"{API}/me/events/{event_id}")
+                return "removed" if r.status_code < 400 or r.status_code == 404 else "failed"
+
+        results = await asyncio.gather(*[drop(eid) for k, eid in existing.items() if picked(k, body)])
     return tally(list(results))
 
 

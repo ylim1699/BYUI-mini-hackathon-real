@@ -3,6 +3,7 @@ import { addDays, isSameDay } from "date-fns";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Confirm, ErrorNote, Ico, P, PageHead, S, Spinner, SwitchTrack } from "../components/ui";
+import { RemoveDialog, type RemoveChoice } from "../components/RemoveDialog";
 import { qk, useAll, useMe } from "../hooks/useData";
 import { useAuth } from "../hooks/useAuth";
 import { fmtT, offsetLabel } from "../lib/plan";
@@ -68,6 +69,12 @@ export function SyncPage() {
       return out.join(". ") + ".";
     },
     onSuccess: (text) => notify({ text }),
+  });
+  const removeSome = useMutation({
+    mutationFn: ({ p, c }: { p: Provider; c: RemoveChoice }) => api(`/${p}/remove`, syncResultSchema, c),
+    onSuccess: (r, { p }) => notify({ text: r.removed || r.failed
+      ? `Removed ${r.removed} event${r.removed === 1 ? "" : "s"} from ${NAMES[p]}${r.failed ? `, ${r.failed} failed` : ""}.`
+      : `Nothing like that in ${NAMES[p]}.` }),
   });
   const removeAll = useMutation({
     mutationFn: (p: Provider) => api(`/${p}/remove-all`, removedSchema, {}),
@@ -157,7 +164,7 @@ export function SyncPage() {
                   </div>
                   {on && (
                     <button type="button" onClick={() => setAskRemove(p)} style={sx("align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: underline;")}>
-                      Remove everything this app added
+                      {removeSome.isPending && removeSome.variables?.p === p ? "Removing…" : "Remove events this app added"}
                     </button>
                   )}
                 </div>
@@ -175,7 +182,7 @@ export function SyncPage() {
             </button>
             {!connected.length && !me.isLoading && <span style={sx("font-size: 12px; color: var(--muted);")}>Connect a calendar first.</span>}
             {!confirmed.length && <span style={sx("font-size: 12px; color: var(--warn-text); font-weight: 700;")}>Confirm a class in Review to send it.</span>}
-            <ErrorNote error={connect.error ?? disconnect.error ?? send.error ?? removeAll.error} />
+            <ErrorNote error={connect.error ?? disconnect.error ?? send.error ?? removeSome.error ?? removeAll.error} />
           </section>
 
           <section aria-label="Sync preview" style={sx("padding: 18px; display: flex; flex-direction: column; gap: 12px; " + S.card)}>
@@ -216,9 +223,10 @@ export function SyncPage() {
         </div>
       </div>
 
-      <Confirm open={!!askRemove} danger yes="Remove" title={`Remove everything from ${askRemove ? NAMES[askRemove] : ""}?`} onClose={() => setAskRemove(null)}
-        body="This deletes the Syllabus Planner calendar there. Your other calendars and events aren't touched, and your plan here stays. You can send it again any time."
-        onYes={() => askRemove && removeAll.mutate(askRemove)} />
+      <RemoveDialog open={!!askRemove} calendar={askRemove ? NAMES[askRemove] : ""} courses={data.courses} items={data.items}
+        onClose={() => setAskRemove(null)}
+        onRemove={(c) => askRemove && removeSome.mutate({ p: askRemove, c })}
+        onRemoveAll={() => askRemove && removeAll.mutate(askRemove)} />
       <Confirm open={askReset} danger yes="Start over" title="Start over?" onClose={() => setAskReset(false)}
         body="Your classes, items, and study times in this browser will be cleared. Events already sent to your calendars stay until you remove them above."
         onYes={() => { qc.clear(); void startOver(); }} />

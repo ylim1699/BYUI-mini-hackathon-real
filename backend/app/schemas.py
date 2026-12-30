@@ -100,6 +100,14 @@ class SyncIn(BaseModel):
     classes: list[SyncClass] = Field(default=[], max_length=40)
 
 
+class RemoveIn(BaseModel):
+    """Remove some of what this app added: by kind, by class, upcoming only or past ones too."""
+    kinds: list[Literal["due", "study", "class"]] = Field(min_length=1, max_length=3)
+    course_ids: list[str] | None = Field(default=None, max_length=40)   # None = every class (study, class times)
+    item_ids: list[str] | None = Field(default=None, max_length=2000)   # None = every due date
+    past: bool = False                                                  # also remove events that already happened
+
+
 class SyncResult(BaseModel):
     created: int
     updated: int

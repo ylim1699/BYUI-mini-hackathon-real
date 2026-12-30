@@ -10,7 +10,7 @@ from ..config import get_settings
 from ..crypto import decrypt, encrypt
 from ..errors import AppError
 from ..oauth import make_state, read_state
-from ..schemas import SyncIn, SyncResult
+from ..schemas import RemoveIn, SyncIn, SyncResult
 
 
 def make_router(p: ModuleType) -> APIRouter:
@@ -51,6 +51,10 @@ def make_router(p: ModuleType) -> APIRouter:
     @r.post("/sync", response_model=SyncResult)
     async def sync(body: SyncIn, user: User = Depends(current_user)) -> SyncResult:
         return await p.sync(user.id, body)
+
+    @r.post("/remove", response_model=SyncResult)
+    async def remove(body: RemoveIn, user: User = Depends(current_user)) -> SyncResult:
+        return await p.remove(user.id, body)
 
     @r.post("/remove-all")
     async def remove_all(user: User = Depends(current_user)) -> dict[str, bool]:

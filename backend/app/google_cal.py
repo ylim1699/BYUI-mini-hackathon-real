@@ -15,8 +15,8 @@ from . import db
 from .config import get_settings
 from .crypto import decrypt
 from .errors import AppError
-from .events import Ev, build
-from .schemas import SyncIn, SyncResult
+from .events import Ev, build, picked
+from .schemas import RemoveIn, SyncIn, SyncResult
 
 NAME = "google"
 LABEL = "Google Calendar"
@@ -129,13 +129,15 @@ async def _ensure_calendar(client: httpx.AsyncClient, user_id: str, cal_id: str 
     return new_id
 
 
-async def _existing(client: httpx.AsyncClient, cal_id: str) -> dict[str, str]:
-    """Our key -> Google event id, for events that still have upcoming occurrences (past ones are left alone)."""
+async def _existing(client: httpx.AsyncClient, cal_id: str, upcoming: bool = True) -> dict[str, str]:
+    """Our key -> Google event id, for events that still have upcoming occurrences (past ones are left alone).
+    With upcoming=False, every event this app added."""
     found: dict[str, str] = {}
     page: str | None = None
     for _ in range(20):
-        params = {"privateExtendedProperty": f"{TAG}=1", "maxResults": "2500", "showDeleted": "false",
-                  "timeMin": datetime.now(timezone.utc).isoformat()}
+        params = {"privateExtendedProperty": f"{TAG}=1", "maxResults": "2500", "showDeleted": "false"}
+        if upcoming:
+            params["timeMin"] = datetime.now(timezone.utc).isoformat()
         if page:
             params["pageToken"] = page
         r = await client.get(f"{API}/calendars/{cal_id}/events", params=params)
@@ -191,6 +193,29 @@ def tally(results: list[str]) -> SyncResult:
         created=results.count("created"), updated=results.count("updated"),
         removed=results.count("removed"), failed=results.count("failed"), calendar_name=CAL_NAME,
     )
+
+
+async def remove(user_id: str, body: RemoveIn) -> SyncResult:
+    """Deletes only the events the student picked. The calendar itself stays."""
+    conn = await db.get_connection(user_id)
+    refresh = decrypt(conn.get(REFRESH_FIELD))
+    cal_id = conn.get(CAL_FIELD)
+    if not refresh:
+        raise AppError(400, "Connect Google Calendar first.", "google_reconnect")
+    if not cal_id:
+        return tally([])
+    token = await access_token(refresh)
+    sem = asyncio.Semaphore(3)
+    async with httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {token}"}) as client:
+        existing = await _existing(client, cal_id, upcoming=not body.past)
+
+        async def drop(event_id: str) -> str:
+            async with sem:
+                r = await call(client, "DELETE", f"{API}/calendars/{cal_id}/events/{event_id}")
+                return "removed" if r.status_code < 400 or r.status_code in (404, 410) else "failed"
+
+        results = await asyncio.gather(*[drop(eid) for k, eid in existing.items() if picked(k, body)])
+    return tally(list(results))
 
 
 async def remove_all(user_id: str) -> bool:

@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from .schemas import SyncIn
+from .schemas import RemoveIn, SyncIn
 
 EMOJI = {"study": "\U0001F4DA ", "class": "\U0001F3EB ", "due": "⏰ ", "done": "✅ "}
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -50,3 +50,16 @@ def build(body: SyncIn) -> list[Ev]:
                       description="In-person class meeting. Added by Syllabus Planner.",
                       start=c.first_start, end=c.first_end, until=c.until))
     return out
+
+
+def picked(key: str, body: RemoveIn) -> bool:
+    """Whether an event (by its hidden key) matches what the student chose to remove.
+    Keys: due|<itemId>, study|YYYY-MM-DD|HH:MM|<courseId>, class|<courseId>|<n>."""
+    parts = key.split("|")
+    kind = parts[0]
+    if kind not in body.kinds:
+        return False
+    if kind == "due":
+        return body.item_ids is None or (len(parts) > 1 and parts[1] in body.item_ids)
+    course = parts[-1] if kind == "study" else parts[1] if len(parts) > 1 else ""
+    return body.course_ids is None or course in body.course_ids

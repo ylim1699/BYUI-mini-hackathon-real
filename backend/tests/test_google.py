@@ -60,3 +60,14 @@ def test_outlook_format():
     assert cls["recurrence"]["range"] == {"type": "endDate", "startDate": "2026-11-02", "endDate": "2026-12-16"}
     utc = to_graph(evs["study|2026-11-03|18:00|c1"], "America/Denver", utc=True)
     assert utc["start"] == {"dateTime": "2026-11-04T01:00:00", "timeZone": "UTC"}
+
+
+def test_remove_picks_by_kind_class_and_item():
+    from app.events import picked
+    from app.schemas import RemoveIn
+    keys = ["due|1", "due|2", "study|2026-11-03|18:00|c1", "study|2026-11-04|15:00|c3", "class|c2|1", "class|c1|0"]
+    pick = lambda **kw: [k for k in keys if picked(k, RemoveIn.model_validate(kw))]  # noqa: E731
+    assert pick(kinds=["study"]) == ["study|2026-11-03|18:00|c1", "study|2026-11-04|15:00|c3"]
+    assert pick(kinds=["due", "study", "class"], course_ids=["c1"], item_ids=["2"]) == ["due|2", "study|2026-11-03|18:00|c1", "class|c1|0"]
+    assert pick(kinds=["class"], course_ids=[]) == []
+    assert pick(kinds=["due"]) == ["due|1", "due|2"]

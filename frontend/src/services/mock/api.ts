@@ -49,6 +49,8 @@ export async function mockApi(path: string, body: unknown): Promise<unknown> {
     case "/outlook/disconnect": state.outlook = false; return later({ ok: true });
     case "/google/sync": case "/outlook/sync":
       return later({ created: 12, updated: 0, removed: 0, failed: 0, calendar_name: "Syllabus Planner" }, 900);
+    case "/google/remove": case "/outlook/remove":
+      return later({ created: 0, updated: 0, removed: 5, failed: 0, calendar_name: "Syllabus Planner" }, 700);
     case "/google/remove-all": case "/outlook/remove-all":
       return later({ removed: true });
     default:
